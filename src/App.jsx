@@ -687,7 +687,7 @@ function PlaceCard({ place, index, onSave, isSaved, onToast, mode, onInspectResu
     <div style={{
       background: "linear-gradient(160deg, rgba(255,255,255,0.075) 0%, rgba(255,255,255,0.025) 45%, rgba(255,255,255,0.04) 100%), #151515", border: "1px solid rgba(255,255,255,0.11)", boxShadow: "0 1px 4px rgba(0,0,0,0.45)",
       borderRadius: 18, overflow: "hidden", display: "flex", flexDirection: "column",
-      animation: "fadeSlideIn 0.4s ease forwards", animationDelay: `${Math.min(index, 8) * 0.05}s`, opacity: 0,
+      animation: "fadeSlideIn 0.4s ease both", animationDelay: `${Math.min(index, 8) * 0.05}s`,
     }}>
       <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
@@ -1080,8 +1080,12 @@ function ResultsTable({ rows, crmLeads, onSave, sortBy, setSortBy }) {
             return (
               <tr key={p.id}>
                 <td style={td}>
-                  <div style={{ fontWeight: 600, color: "#FFFFFF" }}>{p.displayName?.text || "Unnamed"}</div>
-                  <div style={{ fontSize: 11, color: "#A3A099", marginTop: 2, maxWidth: 260 }}>{p.formattedAddress}</div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <a href={`https://www.google.com/search?q=${encodeURIComponent([p.displayName?.text, p.formattedAddress].filter(Boolean).join(" "))}`} target="_blank" rel="noopener noreferrer" title="Search on Google"
+                      style={{ flexShrink: 0, width: 26, height: 26, display: "inline-grid", placeItems: "center", borderRadius: 999, background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)", fontSize: 12, textDecoration: "none" }}>🔍</a>
+                    <span style={{ fontWeight: 600, color: "#FFFFFF" }}>{p.displayName?.text || "Unnamed"}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: "#A3A099", marginTop: 3, marginLeft: 34, maxWidth: 260 }}>{p.formattedAddress}</div>
                 </td>
                 <td style={{ ...td, whiteSpace: "nowrap" }}>{p._area || "—"}</td>
                 <td style={{ ...td, whiteSpace: "nowrap" }}>
