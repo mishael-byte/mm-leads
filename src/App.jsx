@@ -1417,7 +1417,7 @@ useEffect(() => {
         button:not(:disabled):hover { transform: translateY(-1px); }
         input:focus, select:focus, textarea:focus { outline: 0; border-color: #FFFFFF !important; box-shadow: 0 0 0 3px rgba(217,184,100,0.13); }
         :focus-visible { outline: 2px solid #D9B864; outline-offset: 2px; }
-        @media (max-width: 760px) { .mm-finder-grid { grid-template-columns: 1fr !important; } }
+        @media (max-width: 760px) { .mm-finder-grid { grid-template-columns: 1fr !important; } .mm-finder-side { position: static !important; } .mm-finder-panel { max-height: none !important; overflow: visible !important; } }
         @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } button:hover { transform: none !important; } }
         #root { min-height: 100%; }
         ::-webkit-scrollbar { width: 5px; }
@@ -1485,103 +1485,97 @@ useEffect(() => {
 
           {/* ════ FINDER TAB ════ */}
           {activeTab === "finder" && (
-            <div className="mm-finder-grid" style={{ display: "grid", gridTemplateColumns: "minmax(240px, 280px) 1fr", gap: 24, alignItems: "start" }}>
+            <div className="mm-finder-grid" style={{ display: "grid", gridTemplateColumns: "minmax(280px, 310px) 1fr", gap: 24, alignItems: "start" }}>
 
               {/* Controls sidebar */}
-              <div style={{ position: "sticky", top: 20 }}>
-                <div style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.075) 0%, rgba(255,255,255,0.025) 45%, rgba(255,255,255,0.04) 100%), #151515", border: "1px solid rgba(255,255,255,0.11)", boxShadow: "0 1px 4px rgba(0,0,0,0.45)", borderRadius: 18, padding: 22, display: "flex", flexDirection: "column", gap: 18 }}>
-                  <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 11, fontWeight: 700, color: "#D9B864", letterSpacing: "0.15em" }}>PROSPECTING</div>
-
+              <div className="mm-finder-side" style={{ position: "sticky", top: 20 }}>
+                <div className="mm-finder-panel" style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.075) 0%, rgba(255,255,255,0.025) 45%, rgba(255,255,255,0.04) 100%), #151515", border: "1px solid rgba(255,255,255,0.11)", boxShadow: "0 1px 4px rgba(0,0,0,0.45)", borderRadius: 18, padding: 18, display: "flex", flexDirection: "column", gap: 14, maxHeight: "calc(100vh - 40px)", overflowY: "auto" }}>
                   <div>
                     <label style={labelStyle}>LEAD TYPE</label>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {SEARCH_MODES.map(m => (
-                        <button key={m.id} onClick={() => {
-                          setSearchMode(m.id); setResults([]); setSearched(false); setInspections({});
-                        }} title={m.hint} style={{
-                          display: "flex", alignItems: "flex-start", gap: 10, textAlign: "left",
-                          background: searchMode === m.id ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.05)",
-                          border: `1px solid ${searchMode === m.id ? "rgba(201,165,78,0.4)" : "rgba(255,255,255,0.09)"}`,
-                          borderRadius: 10, padding: "10px 12px", cursor: "pointer", transition: "all 0.15s",
-                        }}>
-                          <span style={{ fontSize: 14, color: searchMode === m.id ? "#D9B864" : "#A3A099", lineHeight: 1.4 }}>{m.icon}</span>
-                          <span>
-                            <div style={{ fontSize: 12, fontWeight: 700, color: searchMode === m.id ? "#FFFFFF" : "#E9E6DF", fontFamily: "'Inter', sans-serif" }}>{m.label}</div>
-                            <div style={{ fontSize: 10, color: "#A3A099", marginTop: 2, fontFamily: "'Inter', sans-serif", lineHeight: 1.4 }}>{m.hint}</div>
-                          </span>
-                        </button>
-                      ))}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                      {SEARCH_MODES.map(m => {
+                        const on = searchMode === m.id;
+                        return (
+                          <button key={m.id} onClick={() => {
+                            setSearchMode(m.id); setResults([]); setSearched(false); setInspections({});
+                          }} title={m.hint} style={{
+                            display: "flex", alignItems: "center", gap: 7, textAlign: "left",
+                            background: on ? "rgba(201,165,78,0.13)" : "rgba(255,255,255,0.035)",
+                            border: `1px solid ${on ? "rgba(201,165,78,0.45)" : "rgba(255,255,255,0.08)"}`,
+                            borderRadius: 13, padding: "9px 10px", cursor: "pointer",
+                            color: on ? "#EED48A" : "#E9E6DF", fontSize: 12, fontWeight: 600, lineHeight: 1.25,
+                          }}>
+                            <span style={{ fontSize: 12, color: on ? "#D9B864" : "#75736E" }}>{m.icon}</span>
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ fontSize: 11, color: "#A3A099", marginTop: 7, lineHeight: 1.45, fontFamily: "'Inter', sans-serif" }}>
+                      {SEARCH_MODES.find(m => m.id === searchMode)?.hint}
                     </div>
                   </div>
 
                   <div>
-                    <label style={labelStyle}>COUNTRY</label>
-                    <select value={country} onChange={e => {
-                      setCountry(e.target.value);
-                      setResults([]); setSearched(false);
-                    }} style={inputStyle}>
-                      {COUNTRIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-                    </select>
-                  </div>
-
-                  {COUNTRIES.find(c => c.value === country)?.hasSub === "sa_cities" && (
-                    <div>
-                      <label style={labelStyle}>CITY</label>
-                      <select value={city} onChange={e => setCity(e.target.value)} style={inputStyle}>
-                        <option value="__any__">🌍 Any city (search all)</option>
-                        {SA_CITIES.map(c => <option key={c}>{c}</option>)}
-                      </select>
+                    <div style={{ display: "grid", gridTemplateColumns: COUNTRIES.find(c => c.value === country)?.hasSub ? "1fr 1fr" : "1fr", gap: 8 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <label style={labelStyle}>COUNTRY</label>
+                        <select value={country} onChange={e => { setCountry(e.target.value); setResults([]); setSearched(false); }} style={inputStyle}>
+                          {COUNTRIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                        </select>
+                      </div>
+                      {COUNTRIES.find(c => c.value === country)?.hasSub === "sa_cities" && (
+                        <div style={{ minWidth: 0 }}>
+                          <label style={labelStyle}>CITY</label>
+                          <select value={city} onChange={e => setCity(e.target.value)} style={inputStyle}>
+                            <option value="__any__">Any city</option>
+                            {SA_CITIES.map(c => <option key={c}>{c}</option>)}
+                          </select>
+                        </div>
+                      )}
+                      {COUNTRIES.find(c => c.value === country)?.hasSub === "usa_states" && (
+                        <div style={{ minWidth: 0 }}>
+                          <label style={labelStyle}>STATE</label>
+                          <select value={usaState} onChange={e => setUsaState(e.target.value)} style={inputStyle}>
+                            <option value="__any__">Any state</option>
+                            {USA_STATES.map(s => <option key={s}>{s}</option>)}
+                          </select>
+                        </div>
+                      )}
+                      {COUNTRIES.find(c => c.value === country)?.hasSub === "canada_provinces" && (
+                        <div style={{ minWidth: 0 }}>
+                          <label style={labelStyle}>PROVINCE</label>
+                          <select value={canadaProvince} onChange={e => { setCanadaProvince(e.target.value); setCity("__any__"); }} style={inputStyle}>
+                            <option value="__any__">Any province</option>
+                            {CANADA_PROVINCES.map(p => <option key={p}>{p}</option>)}
+                          </select>
+                        </div>
+                      )}
                     </div>
-                  )}
-
-                  {COUNTRIES.find(c => c.value === country)?.hasSub === "usa_states" && (
-                    <div>
-                      <label style={labelStyle}>STATE</label>
-                      <select value={usaState} onChange={e => setUsaState(e.target.value)} style={inputStyle}>
-                        <option value="__any__">🇺🇸 Any state (search all)</option>
-                        {USA_STATES.map(s => <option key={s}>{s}</option>)}
-                      </select>
-                    </div>
-                  )}
-
-                  {COUNTRIES.find(c => c.value === country)?.hasSub === "canada_provinces" && (
-                    <div>
-                      <label style={labelStyle}>PROVINCE</label>
-                      <select value={canadaProvince} onChange={e => { setCanadaProvince(e.target.value); setCity("__any__"); }} style={inputStyle}>
-                        <option value="__any__">🍁 Any province (search all)</option>
-                        {CANADA_PROVINCES.map(p => <option key={p}>{p}</option>)}
-                      </select>
-                    </div>
-                  )}
-
-                  {COUNTRIES.find(c => c.value === country)?.hasSub === "canada_provinces" && canadaProvince !== "__any__" && (
-                    <div>
-                      <label style={labelStyle}>CITY</label>
-                      <select value={city} onChange={e => setCity(e.target.value)} style={inputStyle}>
-                        <option value="__any__">🏙 Any city in {canadaProvince}</option>
-                        {(CANADA_PROVINCE_CITIES[canadaProvince] || []).map(c => <option key={c}>{c}</option>)}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <label style={labelStyle}>INDUSTRY</label>
-                    <select value={category} onChange={e => { setCategory(e.target.value); setCustomCategory(""); }} style={inputStyle}>
-                      <option value="">— Select category —</option>
-                      <option value="__keyword__">✏️ Use keyword only (no industry)</option>
-                      {CATEGORIES.map(c => <option key={c} value={c}>{searchMode === "no_ecommerce" && RETAIL_CATEGORIES.has(c) ? `🛍️ ${c}` : c}</option>)}
-                    </select>
+                    {COUNTRIES.find(c => c.value === country)?.hasSub === "canada_provinces" && canadaProvince !== "__any__" && (
+                      <div style={{ marginTop: 8 }}>
+                        <label style={labelStyle}>CITY</label>
+                        <select value={city} onChange={e => setCity(e.target.value)} style={inputStyle}>
+                          <option value="__any__">Any city in {canadaProvince}</option>
+                          {(CANADA_PROVINCE_CITIES[canadaProvince] || []).map(c => <option key={c}>{c}</option>)}
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   <div>
-                    <label style={labelStyle}>CUSTOM KEYWORD</label>
+                    <label style={labelStyle}>INDUSTRY OR KEYWORD</label>
                     <input
+                      list="mm-industries"
                       value={customCategory}
                       onChange={e => { setCustomCategory(e.target.value); setCategory(""); }}
-                      placeholder={searchMode === "no_ecommerce" ? "e.g. Bakery, Boutique, Florist…" : "e.g. Roofers, Welders…"}
+                      placeholder={searchMode === "no_ecommerce" ? "Type or pick, e.g. Bakery, Boutique" : "Type or pick, e.g. Gas installers"}
                       style={inputStyle}
                       onKeyDown={e => e.key === "Enter" && canSearch && searchPlaces()}
                     />
+                    <datalist id="mm-industries">
+                      {CATEGORIES.map(c => <option key={c} value={c}>{searchMode === "no_ecommerce" && RETAIL_CATEGORIES.has(c) ? "Usually sells online" : ""}</option>)}
+                    </datalist>
                   </div>
 
                   <div style={{ display: "flex", gap: 8 }}>
@@ -1589,13 +1583,13 @@ useEffect(() => {
                       flex: 1,
                       background: (canSearch && !loading) ? "linear-gradient(135deg, #EED48A 0%, #C39A3F 100%)" : "rgba(255,255,255,0.08)",
                       color: (canSearch && !loading) ? "#0A0A0A" : "#75736E",
-                      border: "none", borderRadius: 10, padding: "14px 0",
+                      border: "none", borderRadius: 999, padding: "13px 0",
                       fontWeight: 700, fontSize: 14, cursor: (loading || !canSearch) ? "default" : "pointer",
                       fontFamily: "'Inter', sans-serif", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, transition: "all 0.2s",
                     }}>
                       {loading
                         ? <><span style={{ width: 14, height: 14, border: "2px solid #0A0A0A", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", display: "inline-block" }} /> {fetchProgress.fetched > 0 ? `Fetched ${fetchProgress.fetched}…` : "Searching…"}</>
-                        : "🔍 Find Prospects"}
+                        : "Find prospects"}
                     </button>
                     {loading && (
                       <button onClick={stopSearch} title="Stop searching and keep current results" style={{
@@ -1606,22 +1600,9 @@ useEffect(() => {
                     )}
                   </div>
 
-                  {/* Divider + manual */}
-                  <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 16 }}>
-                    <div style={{ fontSize: 10, color: "#A3A099", letterSpacing: "0.1em", marginBottom: 10, fontFamily: "'Inter', sans-serif" }}>OTHER LEAD SOURCES</div>
-                    <button onClick={() => setShowAddModal(true)} style={{ width: "100%", background: "rgba(255,255,255,0.09)", border: "1px solid rgba(255,255,255,0.11)", color: "#D9B864", borderRadius: 999, padding: "11px 0", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "'Inter', sans-serif", marginBottom: 8 }}>
-                      + Add Lead Manually
-                    </button>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                      {MANUAL_SOURCES.slice(0, 4).map(s => (
-                        <button key={s.id} onClick={() => setShowAddModal(true)} title={s.hint} style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.075) 0%, rgba(255,255,255,0.025) 45%, rgba(255,255,255,0.04) 100%), #151515", boxShadow: "0 1px 4px rgba(0,0,0,0.45)", color: "#E9E6DF", borderRadius: 999, padding: "8px 6px", fontSize: 11, cursor: "pointer", fontFamily: "'Inter', sans-serif", transition: "all 0.15s", textAlign: "center" }}
-                          onMouseEnter={e => { e.currentTarget.style.color = "#D9B864"; e.currentTarget.style.borderColor = "rgba(201,165,78,0.25)"; }}
-                          onMouseLeave={e => { e.currentTarget.style.color = "#E9E6DF"; e.currentTarget.style.borderColor = "rgba(255,255,255,0.09)"; }}>
-                          {s.icon}<br /><span style={{ fontSize: 10 }}>{s.label.split("/")[0].trim()}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  <button onClick={() => setShowAddModal(true)} style={{ background: "none", border: "none", color: "#D9B864", fontSize: 12, fontWeight: 600, cursor: "pointer", padding: 0, alignSelf: "center" }}>
+                    + Add a lead by hand
+                  </button>
                 </div>
               </div>
 
