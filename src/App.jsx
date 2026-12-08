@@ -687,7 +687,7 @@ function PlaceCard({ place, index, onSave, isSaved, onToast, mode, onInspectResu
     <div style={{
       background: "linear-gradient(160deg, rgba(255,255,255,0.075) 0%, rgba(255,255,255,0.025) 45%, rgba(255,255,255,0.04) 100%), #151515", border: "1px solid rgba(255,255,255,0.11)", boxShadow: "0 1px 4px rgba(0,0,0,0.45)",
       borderRadius: 18, overflow: "hidden", display: "flex", flexDirection: "column",
-      animation: "fadeSlideIn 0.4s ease forwards", animationDelay: `${index * 0.05}s`, opacity: 0,
+      animation: "fadeSlideIn 0.4s ease forwards", animationDelay: `${Math.min(index, 8) * 0.05}s`, opacity: 0,
     }}>
       <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
@@ -998,6 +998,117 @@ function CRMCard({ lead, onUpdate, onDelete, onClick, onToast }) {
   );
 }
 
+// ── SEARCH HISTORY + RESULT EXPORT ───────────────────────────────────────────
+// Past searches are kept in this browser only, so opening one again does not use a search.
+const HISTORY_KEY = "mm_search_history_v1";
+const HISTORY_MAX = 15;
+const slimPlace = (p) => ({
+  id: p.id, displayName: { text: p.displayName?.text || "" }, formattedAddress: p.formattedAddress,
+  nationalPhoneNumber: p.nationalPhoneNumber, internationalPhoneNumber: p.internationalPhoneNumber,
+  websiteUri: p.websiteUri, rating: p.rating, userRatingCount: p.userRatingCount, googleMapsUri: p.googleMapsUri,
+  _savedCategory: p._savedCategory, _area: p._area,
+});
+function loadHistory() {
+  try { const v = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function storeHistory(list) {
+  let l = list.slice(0, HISTORY_MAX);
+  while (l.length) {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(l)); return l; } catch { l = l.slice(0, -1); } // browser full: drop the oldest
+  }
+  try { localStorage.removeItem(HISTORY_KEY); } catch { /* storage not available */ }
+  return [];
+}
+function locationLabel(country, city, usaState, canadaProvince) {
+  const sub = COUNTRIES.find(c => c.value === country)?.hasSub;
+  if (sub === "sa_cities") return city === "__any__" ? "All SA cities" : city;
+  if (sub === "usa_states") return usaState === "__any__" ? "All US states" : usaState;
+  if (sub === "canada_provinces") {
+    if (canadaProvince === "__any__") return "All Canada";
+    return city && city !== "__any__" && CANADA_PROVINCE_CITIES[canadaProvince]?.includes(city) ? `${city}, ${canadaProvince}` : canadaProvince;
+  }
+  return country;
+}
+function placePhone(p) { return p.nationalPhoneNumber || p.internationalPhoneNumber || p.phone || ""; }
+function siteCheckText(p) {
+  if (!p.websiteUri) return "No website";
+  const i = p._inspection;
+  if (!i) return "Not checked";
+  if (!i.reachable) return "Site unreachable";
+  const parts = [];
+  if (i.outdatedSignals?.length) parts.push(`${i.outdatedSignals.length} outdated sign${i.outdatedSignals.length > 1 ? "s" : ""}`);
+  parts.push(i.hasEcommerce ? "has online store" : "no online store");
+  return parts.join(", ");
+}
+function csvCell(v) {
+  let t = String(v ?? "");
+  // Stop spreadsheet formulas, but keep phone numbers like +27 82 000 0000 as they are
+  if (/^[=+\-@]/.test(t) && !/^\+?[\d\s()-]+$/.test(t)) t = "'" + t;
+  return `"${t.replace(/"/g, '""')}"`;
+}
+const slug = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+const shortDate = (iso) => { try { return new Date(iso).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+
+// ── RESULTS TABLE ─────────────────────────────────────────────────────────────
+function ResultsTable({ rows, crmLeads, onSave, sortBy, setSortBy }) {
+  const th = { padding: "10px 12px", textAlign: "left", fontFamily: "'JetBrains Mono', monospace", fontSize: 10, fontWeight: 500, letterSpacing: "0.14em", textTransform: "uppercase", color: "#A3A099", borderBottom: "1px solid rgba(255,255,255,0.14)", whiteSpace: "nowrap" };
+  const td = { padding: "10px 12px", borderBottom: "1px solid rgba(255,255,255,0.07)", fontSize: 13, verticalAlign: "top", color: "#E9E6DF" };
+  const sortHead = (label, key, alt) => (
+    <th style={{ ...th, cursor: "pointer", color: sortBy === key || sortBy === alt ? "#D9B864" : "#A3A099" }}
+      onClick={() => setSortBy(alt && sortBy === key ? alt : key)}>
+      {label}{sortBy === key ? " ↓" : sortBy === alt ? " ↑" : ""}
+    </th>
+  );
+  return (
+    <div style={{ overflowX: "auto", border: "1px solid rgba(255,255,255,0.11)", borderRadius: 18, background: "linear-gradient(160deg, rgba(255,255,255,0.075) 0%, rgba(255,255,255,0.025) 45%, rgba(255,255,255,0.04) 100%), #151515" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums", minWidth: 760 }}>
+        <thead><tr>
+          {sortHead("Business", "alpha")}
+          <th style={th}>Area</th>
+          <th style={th}>Phone</th>
+          <th style={th}>Website</th>
+          {sortHead("Rating", "rating")}
+          {sortHead("Reviews", "reviews", "fewest_reviews")}
+          <th style={th}>Site check</th>
+          <th style={th}></th>
+        </tr></thead>
+        <tbody>
+          {rows.map(p => {
+            const phone = placePhone(p);
+            let wa = phone.replace(/[^\d]/g, ""); if (wa.startsWith("0")) wa = "27" + wa.slice(1);
+            const saved = crmLeads.some(l => l.id === p.id);
+            return (
+              <tr key={p.id}>
+                <td style={td}>
+                  <div style={{ fontWeight: 600, color: "#FFFFFF" }}>{p.displayName?.text || "Unnamed"}</div>
+                  <div style={{ fontSize: 11, color: "#A3A099", marginTop: 2, maxWidth: 260 }}>{p.formattedAddress}</div>
+                </td>
+                <td style={{ ...td, whiteSpace: "nowrap" }}>{p._area || "—"}</td>
+                <td style={{ ...td, whiteSpace: "nowrap" }}>
+                  {phone ? <><a href={`tel:${phone.replace(/\s/g, "")}`} style={{ color: "#D9B864", fontWeight: 500 }}>{phone}</a>
+                    <a href={`https://wa.me/${wa}`} target="_blank" rel="noopener noreferrer" title="WhatsApp" style={{ marginLeft: 8, color: "#3FB27F", fontSize: 11, fontWeight: 600 }}>WA</a></> : <span style={{ color: "#75736E" }}>No phone</span>}
+                </td>
+                <td style={{ ...td, maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {p.websiteUri ? <a href={p.websiteUri} target="_blank" rel="noopener noreferrer" style={{ color: "#D9B864" }}>{p.websiteUri.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a> : <span style={{ color: "#75736E" }}>None</span>}
+                </td>
+                <td style={td}>{p.rating ? p.rating.toFixed(1) : "—"}</td>
+                <td style={td}>{p.userRatingCount || 0}</td>
+                <td style={{ ...td, fontSize: 12, color: "#A3A099", whiteSpace: "nowrap" }}>{siteCheckText(p)}</td>
+                <td style={{ ...td, textAlign: "right" }}>
+                  <button onClick={() => onSave(p)} disabled={saved} style={{
+                    background: saved ? "transparent" : "linear-gradient(135deg, #EED48A 0%, #C39A3F 100%)", color: saved ? "#C9A54E" : "#0A0A0A",
+                    border: saved ? "1px solid rgba(201,165,78,0.45)" : "1px solid transparent", padding: "5px 12px", borderRadius: 999, fontSize: 11, fontWeight: 700, cursor: saved ? "default" : "pointer", whiteSpace: "nowrap",
+                  }}>{saved ? "✓ Saved" : "+ CRM"}</button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // ── MAIN APP ──────────────────────────────────────────────────────────────────
 function LeadFinder({ session, profile, onLogout }) {
   const [category, setCategory] = useState("");
@@ -1006,17 +1117,24 @@ function LeadFinder({ session, profile, onLogout }) {
   const [usaState, setUsaState] = useState("California");
   const [canadaProvince, setCanadaProvince] = useState("Ontario");
   const [customCategory, setCustomCategory] = useState("");
-  const [results, setResults] = useState([]);
+  const [history, setHistory] = useState(() => loadHistory());
+  const [results, setResults] = useState(() => loadHistory()[0]?.results || []);
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const searchStopRef = useRef(false);
   const scanStopRef = useRef(false);
   const importInputRef = useRef(null);
-  const [searched, setSearched] = useState(false);
+  const [searched, setSearched] = useState(() => loadHistory().length > 0);
   const [searchError, setSearchError] = useState(null);
   const [fetchProgress, setFetchProgress] = useState({ fetched: 0, found: 0, running: false });
   const [sortBy, setSortBy] = useState("alpha"); // "alpha" | "reviews" | "rating"
-  const [cellOnly, setCellOnly] = useState(false);
+  const [phoneFilter, setPhoneFilter] = useState("any"); // any | cell | landline | none
+  const [areaFilter, setAreaFilter] = useState("all");
+  const [minRating, setMinRating] = useState(0);
+  const [reviewBand, setReviewBand] = useState("any"); // any | none | few | mid | many
+  const [nameQuery, setNameQuery] = useState("");
+  const [viewMode, setViewMode] = useState(() => { try { return localStorage.getItem("mm_results_view") || "cards"; } catch { return "cards"; } });
+  const [resultsMeta, setResultsMeta] = useState(() => { const h = loadHistory()[0]; return h ? { id: h.id, term: h.term, location: h.location, mode: h.mode, at: h.at, fetched: h.fetched } : null; });
   const [crmFilter, setCrmFilter] = useState("all");
   const [crmSearch, setCrmSearch] = useState("");
   const [crmSortBy, setCrmSortBy] = useState("newest"); // "newest" | "alpha" | "reviews" | "rating"
@@ -1027,7 +1145,7 @@ function LeadFinder({ session, profile, onLogout }) {
   const [detailLead, setDetailLead] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [activeTab, setActiveTab] = useState("finder");
-  const [searchMode, setSearchMode] = useState("no_site"); // "no_site" | "outdated_site" | "no_ecommerce"
+  const [searchMode, setSearchMode] = useState(() => loadHistory()[0]?.mode || "no_site"); // "no_site" | "outdated_site" | "no_ecommerce"
   const [inspections, setInspections] = useState({}); // place.id -> inspection result
   const [hideClean, setHideClean] = useState(false); // hide sites that scanned clean (outdated/no_ecommerce modes)
 
@@ -1062,6 +1180,7 @@ useEffect(() => {
     const term = customCategory.trim() || (category !== "__keyword__" ? category : "");
     if (!term) return;
     setLoading(true); setSearchError(null); setResults([]); setSearched(false); setInspections({});
+    setAreaFilter("all"); setNameQuery(""); setResultsMeta(null);
     setFetchProgress({ fetched: 0, found: 0, running: true });
     searchStopRef.current = false;
 
@@ -1140,6 +1259,9 @@ useEffect(() => {
         setFetchProgress({ fetched: totalFetched, found: allMatches.length, running: true });
       }
 
+      const meta = { id: searchId, term, location: locationLabel(country, city, usaState, canadaProvince), mode: searchMode, at: new Date().toISOString(), fetched: totalFetched };
+      setResultsMeta(meta);
+      if (allMatches.length) setHistory(h => storeHistory([{ ...meta, results: allMatches.map(slimPlace) }, ...h.filter(x => x.id !== searchId)]));
       setSearched(true);
     } catch (err) {
       setSearchError(err.message);
@@ -1168,8 +1290,18 @@ useEffect(() => {
 
   const filteredResults = useMemo(() => {
     let list = results;
-    if (cellOnly) {
-      list = list.filter(p => isSACellNumber(p.nationalPhoneNumber || p.internationalPhoneNumber));
+    if (phoneFilter === "cell") list = list.filter(p => isSACellNumber(placePhone(p)));
+    else if (phoneFilter === "landline") list = list.filter(p => placePhone(p) && !isSACellNumber(placePhone(p)));
+    else if (phoneFilter === "none") list = list.filter(p => !placePhone(p));
+    if (areaFilter !== "all") list = list.filter(p => (p._area || "") === areaFilter);
+    if (minRating > 0) list = list.filter(p => (p.rating || 0) >= minRating);
+    if (reviewBand !== "any") list = list.filter(p => {
+      const n = p.userRatingCount || 0;
+      return reviewBand === "none" ? n === 0 : reviewBand === "few" ? n > 0 && n < 10 : reviewBand === "mid" ? n >= 10 && n < 50 : n >= 50;
+    });
+    if (nameQuery.trim()) {
+      const q = nameQuery.trim().toLowerCase();
+      list = list.filter(p => `${p.displayName?.text || ""} ${p.formattedAddress || ""}`.toLowerCase().includes(q));
     }
     // Attach inspection results for display
     list = list.map(p => inspections[p.id] ? { ...p, _inspection: inspections[p.id] } : p);
@@ -1197,7 +1329,37 @@ useEffect(() => {
       return (a.displayName?.text || "").localeCompare(b.displayName?.text || "");
     });
     return list;
-  }, [results, cellOnly, inspections, searchMode, hideClean, sortBy]);
+  }, [results, phoneFilter, areaFilter, minRating, reviewBand, nameQuery, inspections, searchMode, hideClean, sortBy]);
+
+  const filtersActive = phoneFilter !== "any" || areaFilter !== "all" || minRating > 0 || reviewBand !== "any" || !!nameQuery.trim();
+  const clearFilters = () => { setPhoneFilter("any"); setAreaFilter("all"); setMinRating(0); setReviewBand("any"); setNameQuery(""); setHideClean(false); };
+  const resultAreas = useMemo(() => [...new Set(results.map(p => p._area).filter(Boolean))].sort(), [results]);
+  const changeView = (v) => { setViewMode(v); try { localStorage.setItem("mm_results_view", v); } catch { /* ignore */ } };
+
+  const openHistory = useCallback((id) => {
+    const e = history.find(x => x.id === id);
+    if (!e) return;
+    setSearchMode(e.mode || "all"); setResults(e.results || []); setInspections({}); setSearched(true); setSearchError(null);
+    setResultsMeta({ id: e.id, term: e.term, location: e.location, mode: e.mode, at: e.at, fetched: e.fetched });
+    setFetchProgress({ fetched: e.fetched || 0, found: (e.results || []).length, running: false });
+    setAreaFilter("all"); setNameQuery("");
+  }, [history]);
+  const deleteHistory = useCallback((id) => {
+    setHistory(h => storeHistory(h.filter(x => x.id !== id)));
+  }, []);
+
+  const exportResultsCSV = useCallback(() => {
+    if (!filteredResults.length) return;
+    const head = ["Business", "Category", "Area", "Address", "Phone", "Website", "Rating", "Reviews", "Google Maps", "Site check", "In CRM"];
+    const rows = filteredResults.map(p => [
+      p.displayName?.text || "", p._savedCategory || resultsMeta?.term || "", p._area || "", p.formattedAddress || "", placePhone(p), p.websiteUri || "",
+      p.rating ?? "", p.userRatingCount ?? 0, p.googleMapsUri || `https://www.google.com/maps/place/?q=place_id:${p.id}`, siteCheckText(p),
+      crmLeads.some(l => l.id === p.id) ? "Yes" : "No",
+    ].map(csvCell).join(","));
+    const name = ["leads", slug(resultsMeta?.term), slug(resultsMeta?.location), new Date().toISOString().slice(0, 10)].filter(Boolean).join("_") + ".csv";
+    downloadFile(name, "\uFEFF" + [head.map(csvCell).join(","), ...rows].join("\r\n"), "text/csv;charset=utf-8");
+    toast.show(`Exported ${filteredResults.length} results ✓`);
+  }, [filteredResults, resultsMeta, crmLeads, toast]);
 
   const onInspectResult = useCallback((placeId, result) => {
     setInspections(prev => ({ ...prev, [placeId]: result }));
@@ -1639,24 +1801,30 @@ useEffect(() => {
                   </div>
                 )}
 
+                {history.length > 0 && !loading && (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
+                    <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, letterSpacing: "0.16em", color: "#D9B864" }}>PAST SEARCHES</span>
+                    <select value={resultsMeta?.id && history.some(h => h.id === resultsMeta.id) ? resultsMeta.id : ""} onChange={e => e.target.value && openHistory(e.target.value)} style={{ background: "#101010", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 999, color: "#E9E6DF", padding: "7px 12px", fontSize: 12, fontFamily: "'Inter', sans-serif", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)", flex: "1 1 220px", minWidth: 0, maxWidth: 460, textOverflow: "ellipsis" }}>
+                      <option value="">Open a past search…</option>
+                      {history.map(h => <option key={h.id} value={h.id}>{h.term} · {h.location} · {(h.results || []).length} results · {shortDate(h.at)}</option>)}
+                    </select>
+                    {resultsMeta?.id && history.some(h => h.id === resultsMeta.id) && (
+                      <button onClick={() => deleteHistory(resultsMeta.id)} title="Remove this search from the list" style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.14)", color: "#A3A099", padding: "6px 12px", borderRadius: 999, fontSize: 11, cursor: "pointer" }}>Remove</button>
+                    )}
+                    <span style={{ fontSize: 11, color: "#75736E" }}>Opening a past search does not use a search.</span>
+                  </div>
+                )}
+
                 {searched && !searchError && (
                   <div style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-                    <div style={{ fontFamily: "'Inter', sans-serif", fontWeight: 700, fontSize: 15 }}>
+                    <div style={{ fontFamily: "'Urbanist', sans-serif", fontWeight: 600, fontSize: 17, color: "#FFFFFF", letterSpacing: "-0.01em" }}>
                       <span style={{ color: "#D9B864" }}>{filteredResults.length}</span>
-                      {cellOnly && results.length !== filteredResults.length && (
-                        <span style={{ fontSize: 11, color: "#E9E6DF", fontFamily: "'Inter', sans-serif" }}> of {results.length}</span>
-                      )}
-                      {" "}{searchMode === "all" ? "" : searchMode === "no_site" ? "website-less " : searchMode === "outdated_site" ? "websites to scan for " : "stores to scan for "}{activeSearchTerm}s in {COUNTRIES.find(c => c.value === country)?.hasSub === "usa_states" ? usaState : COUNTRIES.find(c => c.value === country)?.hasSub === "canada_provinces" ? canadaProvince : COUNTRIES.find(c => c.value === country)?.hasSub === "sa_cities" ? city : country}
-                      {fetchProgress.fetched > 20 && <span style={{ fontSize: 11, color: "#A3A099", fontFamily: "'Inter', sans-serif", marginLeft: 10 }}>from {fetchProgress.fetched} scanned</span>}
+                      {results.length !== filteredResults.length && <span style={{ fontSize: 12, color: "#A3A099", fontFamily: "'Inter', sans-serif", fontWeight: 500 }}> of {results.length}</span>}
+                      {" "}{resultsMeta?.term || activeSearchTerm || "results"}
+                      <span style={{ color: "#A3A099", fontWeight: 500 }}> · {resultsMeta?.location || locationLabel(country, city, usaState, canadaProvince)} · {SEARCH_MODES.find(m => m.id === searchMode)?.label}</span>
                     </div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                      {/* Cell only toggle */}
-                      <button onClick={() => setCellOnly(v => !v)} title="Show only SA cell numbers (06x / 07x / 08x)" style={{
-                        fontFamily: "'Inter', sans-serif", fontSize: 10, padding: "5px 12px", borderRadius: 32,
-                        background: cellOnly ? "rgba(201,165,78,0.15)" : "rgba(255,255,255,0.06)",
-                        border: `1px solid ${cellOnly ? "rgba(201,165,78,0.45)" : "rgba(255,255,255,0.09)"}`,
-                        color: cellOnly ? "#D9B864" : "#E9E6DF", cursor: "pointer", transition: "all 0.15s",
-                      }}>📱 Cell Only</button>
+                      
                       {(searchMode === "outdated_site" || searchMode === "no_ecommerce") && (
                         <>
                           <button onClick={() => setHideClean(v => !v)} title="Show only sites flagged as outdated / missing a store" style={{
@@ -1702,14 +1870,54 @@ useEffect(() => {
                   </div>
                 )}
 
+                {searched && !searchError && results.length > 0 && (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14, padding: 10, borderRadius: 18, border: "1px solid rgba(255,255,255,0.07)", background: "rgba(255,255,255,0.025)" }}>
+                    <input value={nameQuery} onChange={e => setNameQuery(e.target.value)} placeholder="Search name or address" style={{ background: "#101010", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 999, color: "#E9E6DF", padding: "7px 12px", fontSize: 12, fontFamily: "'Inter', sans-serif", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)", flex: "1 1 180px", minWidth: 150 }} />
+                    {resultAreas.length > 1 && (
+                      <select value={areaFilter} onChange={e => setAreaFilter(e.target.value)} style={{ background: "#101010", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 999, color: "#E9E6DF", padding: "7px 12px", fontSize: 12, fontFamily: "'Inter', sans-serif", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)", color: areaFilter !== "all" ? "#D9B864" : "#E9E6DF" }}>
+                        <option value="all">All areas ({resultAreas.length})</option>
+                        {resultAreas.map(a => <option key={a} value={a}>{a}</option>)}
+                      </select>
+                    )}
+                    <select value={minRating} onChange={e => setMinRating(Number(e.target.value))} style={{ background: "#101010", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 999, color: "#E9E6DF", padding: "7px 12px", fontSize: 12, fontFamily: "'Inter', sans-serif", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)", color: minRating ? "#D9B864" : "#E9E6DF" }}>
+                      <option value={0}>Any rating</option>
+                      <option value={3}>3.0+ stars</option>
+                      <option value={4}>4.0+ stars</option>
+                      <option value={4.5}>4.5+ stars</option>
+                    </select>
+                    <select value={reviewBand} onChange={e => setReviewBand(e.target.value)} style={{ background: "#101010", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 999, color: "#E9E6DF", padding: "7px 12px", fontSize: 12, fontFamily: "'Inter', sans-serif", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)", color: reviewBand !== "any" ? "#D9B864" : "#E9E6DF" }}>
+                      <option value="any">Any reviews</option>
+                      <option value="none">No reviews</option>
+                      <option value="few">1 to 9 reviews</option>
+                      <option value="mid">10 to 49 reviews</option>
+                      <option value="many">50+ reviews</option>
+                    </select>
+                    <select value={phoneFilter} onChange={e => setPhoneFilter(e.target.value)} style={{ background: "#101010", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 999, color: "#E9E6DF", padding: "7px 12px", fontSize: 12, fontFamily: "'Inter', sans-serif", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)", color: phoneFilter !== "any" ? "#D9B864" : "#E9E6DF" }}>
+                      <option value="any">Any phone</option>
+                      <option value="cell">SA cell only</option>
+                      <option value="landline">Landline / other</option>
+                      <option value="none">No phone</option>
+                    </select>
+                    {filtersActive && <button onClick={clearFilters} style={{ background: "transparent", border: "none", color: "#D9B864", fontSize: 12, fontWeight: 600, cursor: "pointer", padding: "4px 6px" }}>Clear filters</button>}
+                    <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+                      <div style={{ display: "inline-flex", padding: 3, gap: 2, borderRadius: 999, background: "rgba(255,255,255,0.035)", border: "1px solid rgba(255,255,255,0.07)", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.45)" }}>
+                        {[["cards", "Cards"], ["table", "Table"]].map(([v, l]) => (
+                          <button key={v} onClick={() => changeView(v)} style={{ border: 0, background: viewMode === v ? "rgba(255,255,255,0.08)" : "transparent", color: viewMode === v ? "#FFFFFF" : "#A3A099", padding: "6px 13px", borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{l}</button>
+                        ))}
+                      </div>
+                      <button onClick={exportResultsCSV} disabled={!filteredResults.length} title="Download the results you see as a CSV file" style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.14)", color: "#E9E6DF", padding: "7px 14px", borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: filteredResults.length ? "pointer" : "default", whiteSpace: "nowrap" }}>↓ Export CSV</button>
+                    </div>
+                  </div>
+                )}
+
                 {searched && filteredResults.length === 0 && !loading && !searchError && (
                   <div style={{ textAlign: "center", padding: "80px 20px", color: "rgba(255,255,255,0.34)", border: "1px dashed rgba(255,255,255,0.07)", borderRadius: 16 }}>
                     <div style={{ fontSize: 36, marginBottom: 12 }}>🎯</div>
                     <div style={{ fontFamily: "'Inter', sans-serif", fontWeight: 700 }}>
-                      {cellOnly && results.length > 0 ? "No cell number leads in these results." : hideClean && results.length > 0 ? "No matches left after scanning." : searchMode === "all" ? "No businesses found." : searchMode === "no_site" ? "No website-less businesses found." : searchMode === "outdated_site" ? "No businesses with websites found." : "No retail businesses with websites found."}
+                      {filtersActive && results.length > 0 ? "No results match these filters." : hideClean && results.length > 0 ? "No matches left after scanning." : searchMode === "all" ? "No businesses found." : searchMode === "no_site" ? "No website-less businesses found." : searchMode === "outdated_site" ? "No businesses with websites found." : "No retail businesses with websites found."}
                     </div>
                     <div style={{ fontSize: 12, color: "#A3A099", marginTop: 6, fontFamily: "'Inter', sans-serif" }}>
-                      {cellOnly && results.length > 0 ? "Turn off Cell Only to see all leads." : hideClean && results.length > 0 ? "Turn off the hide toggle to see everything." : "Try a different category or city."}
+                      {filtersActive && results.length > 0 ? "Clear the filters to see all results." : hideClean && results.length > 0 ? "Turn off the hide toggle to see everything." : "Try a different category or city."}
                     </div>
                   </div>
                 )}
@@ -1726,11 +1934,15 @@ useEffect(() => {
                   </div>
                 )}
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {filteredResults.map((place, i) => (
-                    <PlaceCard key={place.id || i} place={place} index={i} onSave={savePlace} isSaved={crmLeads.some(l => l.id === place.id)} onToast={toast.show} mode={searchMode} onInspectResult={onInspectResult} />
-                  ))}
-                </div>
+                {viewMode === "table" && filteredResults.length > 0 ? (
+                  <ResultsTable rows={filteredResults} crmLeads={crmLeads} onSave={savePlace} sortBy={sortBy} setSortBy={setSortBy} />
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    {filteredResults.map((place, i) => (
+                      <PlaceCard key={place.id || i} place={place} index={i} onSave={savePlace} isSaved={crmLeads.some(l => l.id === place.id)} onToast={toast.show} mode={searchMode} onInspectResult={onInspectResult} />
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
